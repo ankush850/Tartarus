@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.events import router as events_router
 from app.api.health import router as health_router
 from app.api.submissions import router as submissions_router
 from app.api.upload import router as upload_router
@@ -13,6 +14,7 @@ from app.config import settings
 from app.db.client import connect, disconnect, get_database
 from app.db.indexes import ensure_indexes
 from app.middleware.ratelimit import QueueCapacityMiddleware, RateLimitMiddleware
+from app.services.events import close_event_redis
 from app.services.upload_cleanup import cleanup_loop
 from app.workers.queue import connection
 
@@ -43,6 +45,7 @@ async def lifespan(app: FastAPI):
                 await cleanup_task
     finally:
         connection.close()
+        await close_event_redis()
         await disconnect()
 
 
@@ -64,6 +67,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(events_router, prefix="/api")
 app.include_router(health_router, prefix="/api")
 app.include_router(submissions_router, prefix="/api")
 app.include_router(upload_router, prefix="/api")

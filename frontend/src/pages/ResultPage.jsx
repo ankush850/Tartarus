@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -8,11 +8,14 @@ import {
   Layers,
   LayoutList,
   Loader2,
+  Radio,
   RefreshCw,
 } from 'lucide-react';
-import RateLimitedPage from './RateLimitedPage';
 import BitPlaneViewer from '../components/BitPlaneViewer';
+import BrushProgressLoader from '../components/BrushProgressLoader';
+import RateLimitedPage from './RateLimitedPage';
 import { usePageTitle } from '../hooks/usePageTitle';
+import { POLL_INTERVAL_MS, useSubmission } from '../hooks/useSubmission';
 import { ROUTES } from '../lib/routes';
 
 const RESULT_TABS = [
@@ -20,150 +23,26 @@ const RESULT_TABS = [
   { id: 'bit-planes', label: 'Bit planes', icon: Layers },
 ];
 
-const TERMINAL_STATUSES = new Set(['done', 'completed', 'failed', 'expired']);
-const POLL_INTERVAL_MS = 2000;
-const MAX_BACKOFF_MS = 16000;
-const MAX_TRANSIENT_RETRIES = 5;
-
-function isTransientHttpStatus(status) {
-  return status >= 500 || status === 408;
-}
+const CONNECTION_LABELS = {
+  sse: 'Live SSE',
+  reconnecting: 'Reconnecting…',
+  polling: `Polling (${POLL_INTERVAL_MS / 1000}s)`,
+};
 
 export default function ResultPage() {
   const { id } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   usePageTitle(`Result ${id}`);
 
-  const tabParam = searchParams.get('tab');
-  const activeTab = RESULT_TABS.some((t) => t.id === tabParam) ? tabParam : 'bit-planes';
   const demoMode = searchParams.get('demo') === '1';
+  const tabParam = searchParams.get('tab');
+  const defaultTab = demoMode ? 'bit-planes' : 'overview';
+  const activeTab = RESULT_TABS.some((t) => t.id === tabParam) ? tabParam : defaultTab;
 
-  const [submission, setSubmission] = useState(null);
-  const [fetchState, setFetchState] = useState('loading');
-  const [errorDetail, setErrorDetail] = useState('');
-  const [transientNotice, setTransientNotice] = useState('');
-  const [rateLimit, setRateLimit] = useState(null);
-  const [reloadNonce, setReloadNonce] = useState(0);
+  const { submission, fetchState, connectionMode, errorDetail, transientNotice, rateLimit, retry } =
+    useSubmission(id, { enabled: !demoMode });
+
   const tabRefs = useRef([]);
-
-  useEffect(() => {
-    if (!id || demoMode) return undefined;
-
-    let cancelled = false;
-    let pollTimer = null;
-    let activeController = null;
-    let transientFailures = 0;
-
-    const schedulePoll = (delayMs = POLL_INTERVAL_MS) => {
-      if (cancelled) return;
-      pollTimer = window.setTimeout(() => {
-        if (!cancelled) {
-          fetchSubmission(true);
-        }
-      }, delayMs);
-    };
-
-    const handleTransientFailure = (reason) => {
-      transientFailures += 1;
-      if (transientFailures <= MAX_TRANSIENT_RETRIES) {
-        const backoffMs = Math.min(
-          POLL_INTERVAL_MS * 2 ** (transientFailures - 1),
-          MAX_BACKOFF_MS,
-        );
-        const seconds = Math.round(backoffMs / 1000);
-        setTransientNotice(
-          `${reason} Retrying automatically in ${seconds}s (attempt ${transientFailures}/${MAX_TRANSIENT_RETRIES})…`,
-        );
-        schedulePoll(backoffMs);
-        return;
-      }
-      setTransientNotice('');
-      setErrorDetail(`${reason} Automatic retries exhausted.`);
-      setFetchState('error');
-    };
-
-    async function fetchSubmission(isPoll = false) {
-      if (!isPoll) {
-        setRateLimit(null);
-        setFetchState('loading');
-        setErrorDetail('');
-        setTransientNotice('');
-      }
-
-      activeController?.abort();
-      const controller = new AbortController();
-      activeController = controller;
-
-      try {
-        const res = await fetch(`/api/submissions/${encodeURIComponent(id)}`, {
-          signal: controller.signal,
-        });
-        if (cancelled) return;
-
-        if (!res.ok) {
-          let detail = `Server returned HTTP ${res.status}.`;
-          let payload;
-          try {
-            payload = await res.json();
-            if (payload?.detail && typeof payload.detail === 'string') {
-              detail = payload.detail;
-            }
-          } catch {
-            // Keep default HTTP error message when response is not JSON.
-          }
-
-          if (cancelled) return;
-          if (res.status === 429) {
-            setRateLimit({
-              id,
-              scope: 'reads',
-              rule: payload?.limit,
-              until: Date.now() + Number(res.headers.get('Retry-After')) * 1000,
-            });
-            return;
-          }
-
-          if (isTransientHttpStatus(res.status)) {
-            handleTransientFailure(detail);
-            return;
-          }
-
-          setSubmission(null);
-          setTransientNotice('');
-          setErrorDetail(detail);
-          setFetchState(res.status === 404 ? 'not_found' : 'error');
-          return;
-        }
-
-        const data = await res.json();
-        if (cancelled) return;
-
-        setRateLimit(null);
-        transientFailures = 0;
-        setSubmission(data);
-        setErrorDetail('');
-        setTransientNotice('');
-        setFetchState('loaded');
-
-        if (!TERMINAL_STATUSES.has(data?.status)) {
-          schedulePoll(POLL_INTERVAL_MS);
-        }
-      } catch (err) {
-        if (cancelled || err?.name === 'AbortError') return;
-        handleTransientFailure(err?.message || 'Temporary network error.');
-      }
-    }
-
-    fetchSubmission(false);
-
-    return () => {
-      cancelled = true;
-      if (pollTimer !== null) {
-        window.clearTimeout(pollTimer);
-      }
-      activeController?.abort();
-    };
-  }, [id, demoMode, reloadNonce]);
 
   const bitPlanesResult = useMemo(() => {
     const results = submission?.results;
@@ -178,27 +57,18 @@ export default function ResultPage() {
   };
 
   const handleSetDemoMode = (enabled) => {
-    if (enabled) {
-      setSubmission(null);
-      setErrorDetail('');
-      setTransientNotice('');
-    }
     const next = new URLSearchParams(searchParams);
     if (enabled) {
       next.set('demo', '1');
+      next.set('tab', 'bit-planes');
     } else {
       next.delete('demo');
     }
     setSearchParams(next, { replace: true });
   };
 
-  const handleRetryFetch = () => {
-    setRateLimit(null);
-    setReloadNonce((n) => n + 1);
-  };
-
-  if (rateLimit && rateLimit.id === id && !demoMode) {
-    return <RateLimitedPage limit={rateLimit} onRetry={handleRetryFetch} />;
+  if (rateLimit) {
+    return <RateLimitedPage limit={rateLimit} onRetry={retry} />;
   }
 
   const handleTabKeyDown = (e, index) => {
@@ -225,6 +95,8 @@ export default function ResultPage() {
           ? 'not found'
           : 'error';
 
+  const connectionLabel = isPending ? CONNECTION_LABELS[connectionMode] || null : null;
+
   const renderBitPlanesContent = () => {
     if (demoMode) {
       return (
@@ -243,7 +115,7 @@ export default function ResultPage() {
           <div className="space-y-1">
             <p className="text-sm font-semibold text-ink">Loading submission results…</p>
             <p className="text-xs text-ink-muted">
-              Fetching bit-plane analyzer outputs for <span className="font-mono">{id}</span>.
+              Fetching analyzer outputs for <span className="font-mono">{id}</span>.
             </p>
           </div>
         </div>
@@ -271,7 +143,7 @@ export default function ResultPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={handleRetryFetch} className="btn btn-primary btn-sm">
+            <button type="button" onClick={retry} className="btn btn-primary btn-sm">
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               Retry
             </button>
@@ -340,8 +212,13 @@ export default function ResultPage() {
 
     if (isPending && !bitPlanesResult) {
       return (
-        <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-line bg-paper-raised p-10 text-center">
-          <Loader2 className="h-6 w-6 animate-spin text-crimson" aria-hidden="true" />
+        <div className="flex flex-col items-center justify-center gap-4 rounded-2xl border border-line bg-paper-raised p-10 text-center">
+          <BrushProgressLoader
+            completedTools={submission?.completed_tools ?? 0}
+            totalTools={submission?.total_tools ?? 0}
+            progress={submission?.progress ?? 0}
+            size={180}
+          />
           <div className="space-y-1">
             <p className="text-sm font-semibold text-ink">
               {submission?.status === 'queued'
@@ -349,7 +226,7 @@ export default function ResultPage() {
                 : 'Generating bit planes and colour remaps…'}
             </p>
             <p className="text-xs text-ink-muted">
-              Polling automatically every {POLL_INTERVAL_MS / 1000}s ({submission?.completed_tools ?? 0}/
+              Updating live as analyzers finish ({submission?.completed_tools ?? 0}/
               {submission?.total_tools ?? 0} tools finished · {submission?.progress ?? 0}%).
             </p>
           </div>
@@ -399,9 +276,22 @@ export default function ResultPage() {
               Analysis Result
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-paper-raised px-2.5 py-0.5 font-mono text-xs text-ink-muted">
-              {isPending && <Loader2 className="h-3 w-3 animate-spin text-crimson" aria-hidden="true" />}
+              {isPending && (
+                <Loader2 className="h-3 w-3 animate-spin text-crimson" aria-hidden="true" />
+              )}
               {statusLabel}
             </span>
+            {connectionLabel && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-paper-raised px-2.5 py-0.5 font-mono text-xs text-ink-muted">
+                <Radio
+                  className={`h-3 w-3 ${
+                    connectionMode === 'sse' ? 'text-green' : 'text-gold'
+                  }`}
+                  aria-hidden="true"
+                />
+                {connectionLabel}
+              </span>
+            )}
           </div>
           <h1 className="flex flex-wrap items-center gap-2 text-2xl sm:text-3xl">
             <span>Result</span>
@@ -429,7 +319,7 @@ export default function ResultPage() {
         </div>
       </div>
 
-      {/* Transient Network Retry Banner */}
+      {/* Transient Network / Reconnect / Fallback Banner */}
       {!demoMode && transientNotice && (
         <div
           role="status"
@@ -440,36 +330,43 @@ export default function ResultPage() {
             <Loader2 className="h-4 w-4 shrink-0 animate-spin text-gold" aria-hidden="true" />
             <span>{transientNotice}</span>
           </div>
-          <button type="button" onClick={handleRetryFetch} className="btn btn-outline btn-sm h-7 px-2.5">
+          <button type="button" onClick={retry} className="btn btn-outline btn-sm h-7 px-2.5">
             <RefreshCw className="h-3 w-3" aria-hidden="true" />
             Retry now
           </button>
         </div>
       )}
 
-      {/* Live Progress Banner while Queued or Running */}
+      {/* Live Enso Brush-Circle Progress Card while Queued or Running */}
       {isPending && (
         <div
           role="status"
           aria-live="polite"
-          className="space-y-2 rounded-xl border border-line bg-paper-raised p-4"
+          className="flex flex-col items-center gap-6 rounded-2xl border border-line bg-paper-raised p-6 sm:flex-row sm:items-center"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-ink">
+          <BrushProgressLoader
+            completedTools={submission?.completed_tools ?? 0}
+            totalTools={submission?.total_tools ?? 0}
+            progress={submission?.progress ?? 0}
+            size={156}
+          />
+          <div className="flex-1 space-y-2 text-center sm:text-left">
+            <p className="text-base font-semibold text-ink">
               {submission?.status === 'queued'
-                ? 'Queued — waiting for worker…'
-                : 'Analysis in progress — updating automatically'}
-            </span>
-            <span className="font-mono text-ink-muted">
-              {submission?.completed_tools ?? 0}/{submission?.total_tools ?? 0} tools ·{' '}
-              {submission?.progress ?? 0}%
-            </span>
-          </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-paper-high">
-            <div
-              className="h-full rounded-full bg-crimson transition-all duration-300"
-              style={{ width: `${Math.max(4, submission?.progress ?? 0)}%` }}
-            />
+                ? 'Queued — waiting for analysis worker…'
+                : 'Analysis running — tool cards fill in live'}
+            </p>
+            <p className="text-sm text-ink-muted">
+              {submission?.completed_tools ?? 0} of {submission?.total_tools ?? 0} analyzers
+              finished ({submission?.progress ?? 0}%). Results stream in automatically without
+              refreshing the page.
+            </p>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-paper-high">
+              <div
+                className="h-full rounded-full bg-crimson transition-all duration-300"
+                style={{ width: `${Math.max(4, submission?.progress ?? 0)}%` }}
+              />
+            </div>
           </div>
         </div>
       )}
@@ -505,6 +402,11 @@ export default function ResultPage() {
             >
               <Icon className="h-4 w-4" aria-hidden="true" />
               {tab.label}
+              {tab.id === 'overview' && !demoMode && submission?.results?.length > 0 && (
+                <span className="rounded-full bg-paper-high px-2 py-0.5 font-mono text-[11px] text-ink-muted">
+                  {submission.results.length}
+                </span>
+              )}
             </button>
           );
         })}
@@ -542,12 +444,40 @@ export default function ResultPage() {
                 </button>
               </div>
             </div>
+          ) : fetchState === 'loading' ? (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-line bg-paper-raised p-10 text-center">
+              <Loader2 className="h-6 w-6 animate-spin text-crimson" aria-hidden="true" />
+              <p className="text-sm font-semibold text-ink">Connecting to live analysis stream…</p>
+            </div>
+          ) : fetchState === 'error' || fetchState === 'not_found' ? (
+            <div
+              role="alert"
+              className="space-y-4 rounded-2xl border border-crimson/40 bg-paper-raised p-6"
+            >
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-crimson" aria-hidden="true" />
+                <div className="space-y-1">
+                  <h2 className="font-sans text-base font-semibold text-ink">
+                    {fetchState === 'not_found'
+                      ? 'Submission not found'
+                      : 'Could not load submission results'}
+                  </h2>
+                  <p className="text-sm text-ink-muted">
+                    {errorDetail || `Could not load analysis summary for ${id}.`}
+                  </p>
+                </div>
+              </div>
+              <button type="button" onClick={retry} className="btn btn-primary btn-sm">
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Retry
+              </button>
+            </div>
           ) : submission?.results?.length > 0 ? (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               {submission.results.map((result) => (
                 <article
                   key={result.tool}
-                  className="rounded-xl border border-line bg-paper-raised p-4"
+                  className="rounded-xl border border-line bg-paper-raised p-4 transition-colors hover:border-crimson/40"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="font-mono text-sm font-semibold text-ink">{result.tool}</h2>
@@ -564,9 +494,9 @@ export default function ResultPage() {
               <h2 className="font-sans text-lg font-semibold text-ink">Analysis summary</h2>
               <p className="mt-2 max-w-2xl text-sm text-ink-muted">
                 {isPending
-                  ? `Analysis for ${id} is currently ${submission?.status}. Results will appear here automatically as each analyzer finishes.`
-                  : fetchState === 'error' || fetchState === 'not_found'
-                    ? errorDetail || `Could not load analysis summary for ${id}.`
+                  ? `Analysis for ${id} is currently ${submission?.status}. Tool cards will appear here live as each analyzer finishes.`
+                  : submission?.status === 'expired'
+                    ? `Submission ${id} has expired and its results are no longer available.`
                     : `No tool results are available yet for ${id}.`}
               </p>
             </div>
