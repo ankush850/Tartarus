@@ -12,7 +12,9 @@ from app.api.upload_limit import UploadLimitMiddleware
 from app.config import settings
 from app.db.client import connect, disconnect, get_database
 from app.db.indexes import ensure_indexes
+from app.middleware.ratelimit import QueueCapacityMiddleware, RateLimitMiddleware
 from app.services.upload_cleanup import cleanup_loop
+from app.workers.queue import connection
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +42,7 @@ async def lifespan(app: FastAPI):
             with suppress(asyncio.CancelledError):
                 await cleanup_task
     finally:
+        connection.close()
         await disconnect()
 
 
@@ -49,12 +52,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(QueueCapacityMiddleware)
 app.add_middleware(UploadLimitMiddleware)
+app.add_middleware(RateLimitMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin],
     allow_methods=["*"],
+    expose_headers=["Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"],
     allow_headers=["*"],
 )
 

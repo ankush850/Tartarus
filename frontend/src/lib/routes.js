@@ -1,4 +1,5 @@
 export const ROUTES = {
+  RATE_LIMITED: '/rate-limited',
   UPLOAD: '/',
   RESULT: '/result/:id',
   HISTORY: '/history',

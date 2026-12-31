@@ -1,3 +1,4 @@
+import { rememberLimit } from '../lib/rateLimit';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { usePageTitle } from '../hooks/usePageTitle';
@@ -160,7 +161,16 @@ export default function UploadPage() {
       activeUploadRef.current = null;
       if (err?.name === 'AbortError') return;
 
+      if (err?.status === 429) {
+        const state = rememberLimit('upload', err.limit, err.retryAfter, '/');
+        navigate('/rate-limited', { state });
+        return;
+      }
       setStatus('error');
+      if (err?.status === 503 && err.errorCode === 'queue_full') {
+        setError({ title: 'Analysis queue is full', detail: `Try again in ${err.retryAfter} seconds.` });
+        return;
+      }
       setError({
         title: 'Upload failed',
         detail: err?.message || 'Unable to upload image right now. Please try again.',

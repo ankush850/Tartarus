@@ -1,3 +1,4 @@
+import { rememberLimit, retrySeconds } from '../lib/rateLimit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -20,7 +21,7 @@ const RESULT_TABS = [
 ];
 
 const TERMINAL_STATUSES = new Set(['done', 'completed', 'failed', 'expired']);
-const TRANSIENT_HTTP_STATUSES = new Set([408, 429]);
+const TRANSIENT_HTTP_STATUSES = new Set([408]);
 const POLL_INTERVAL_MS = 2000;
 const MAX_BACKOFF_MS = 16000;
 const MAX_TRANSIENT_RETRIES = 5;
@@ -100,13 +101,33 @@ export default function ResultPage() {
 
         if (!res.ok) {
           let detail = `Server returned HTTP ${res.status}.`;
+          let payload;
           try {
-            const payload = await res.json();
+            payload = await res.json();
             if (payload?.detail && typeof payload.detail === 'string') {
               detail = payload.detail;
             }
           } catch {
             // Keep default HTTP error message when response is not JSON.
+          }
+
+          if (cancelled) return;
+          if (res.status === 429) {
+            const seconds = retrySeconds(res.headers.get('Retry-After'), payload?.retry_after);
+            const state = rememberLimit('reads', payload?.limit, seconds, window.location.pathname + window.location.search);
+            setTransientNotice(
+              <Link className="underline" to={ROUTES.RATE_LIMITED} state={state}>
+                Read limit reached. Retrying in {seconds}s. View countdown
+              </Link>,
+            );
+            const resume = () => {
+              if (cancelled) return;
+              const delay = state.until - Date.now();
+              if (delay > 0) pollTimer = window.setTimeout(resume, Math.min(delay, 2147483647));
+              else fetchSubmission(true);
+            };
+            resume();
+            return;
           }
 
           if (isTransientHttpStatus(res.status)) {
@@ -420,10 +441,10 @@ export default function ResultPage() {
             <Loader2 className="h-4 w-4 shrink-0 animate-spin text-gold" aria-hidden="true" />
             <span>{transientNotice}</span>
           </div>
-          <button type="button" onClick={handleRetryFetch} className="btn btn-outline btn-sm h-7 px-2.5">
+          {typeof transientNotice === 'string' && <button type="button" onClick={handleRetryFetch} className="btn btn-outline btn-sm h-7 px-2.5">
             <RefreshCw className="h-3 w-3" aria-hidden="true" />
             Retry now
-          </button>
+          </button>}
         </div>
       )}
 
