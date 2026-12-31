@@ -332,6 +332,9 @@ export function summarizeVerdict(submission, preparedResults) {
   }
 
   const total = preparedResults.length;
+  const hasIncompleteChecks = Boolean(
+    counts.error || counts.timeout || counts.skipped || total < (submission?.total_tools ?? 0),
+  );
   const status = submission?.status;
   let overallState = 'empty';
   let headline = 'No tool results yet';
@@ -342,22 +345,28 @@ export function summarizeVerdict(submission, preparedResults) {
   } else if (status === 'running') {
     overallState = primaryFlag ? 'captured' : 'running';
     headline = primaryFlag ? 'Flag found (still scanning)' : 'Analysis in progress';
-  } else if (status === 'failed' && total === 0) {
+  } else if (status === 'failed') {
     overallState = 'failed';
     headline = 'Analysis failed';
+  } else if (total > 0 && counts.skipped === total) {
+    overallState = 'skipped';
+    headline = 'Analysis skipped';
+  } else if (total > 0 && counts.error === total) {
+    overallState = 'failed';
+    headline = 'Analyzers reported errors';
+  } else if (total > 0 && counts.timeout === total) {
+    overallState = 'timeout';
+    headline = 'Analysis timed out';
   } else if (primaryFlag) {
     overallState = 'captured';
     headline = primaryFlag.confidence === 'high' ? 'Flag found' : 'Possible flag found';
   } else if (counts.found > 0) {
     overallState = 'findings';
     headline = `${counts.found} finding${counts.found === 1 ? '' : 's'} detected`;
-  } else if (total > 0 && counts.error > 0 && counts.nothing === 0 && counts.skipped === 0) {
-    overallState = 'failed';
-    headline = 'Analyzers reported errors';
-  } else if (total > 0 && counts.timeout > 0 && counts.nothing === 0) {
-    overallState = 'timeout';
-    headline = 'Analysis timed out';
-  } else if (total > 0) {
+  } else if (hasIncompleteChecks) {
+    overallState = 'incomplete';
+    headline = 'Analysis incomplete';
+  } else if (total > 0 && counts.nothing === total) {
     overallState = 'clean';
     headline = 'No flags detected';
   }
@@ -366,6 +375,7 @@ export function summarizeVerdict(submission, preparedResults) {
     counts,
     total,
     overallState,
+    hasIncompleteChecks,
     headline,
     primaryFlag,
     primaryFlagTools,

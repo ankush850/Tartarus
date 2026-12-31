@@ -136,3 +136,31 @@ test('formatting helpers format bytes, duration, hash, and expiry accurately', (
   );
   assert.equal(formatRelativeExpiry(new Date(base - 1000).toISOString(), base), 'Expired');
 });
+
+const cases = [
+  ['failed with partial results', 'failed', ['nothing'], 'failed'],
+  ['nothing plus timeout', 'done', ['nothing', 'timeout'], 'incomplete'],
+  ['nothing plus error', 'done', ['nothing', 'error'], 'incomplete'],
+  ['nothing plus skipped', 'done', ['nothing', 'skipped'], 'incomplete'],
+  ['all skipped', 'done', ['skipped', 'skipped'], 'skipped'],
+  ['all timeouts', 'done', ['timeout'], 'timeout'],
+  ['all errors', 'done', ['error'], 'failed'],
+  ['complete with no findings', 'done', ['nothing', 'nothing'], 'clean'],
+  ['complete with findings', 'done', ['found', 'nothing'], 'findings'],
+  ['still scanning', 'running', ['nothing'], 'running'],
+  ['missing planned result', 'done', ['nothing'], 'incomplete', 2],
+];
+
+for (const [name, status, states, expected, totalTools = states.length] of cases) {
+  test(name, () => {
+    const prepared = prepareToolResults(
+      states.map((state, index) => ({
+        tool: `tool-${index}`,
+        output: { analyzer_status: state },
+      })),
+    );
+    const verdict = summarizeVerdict({ status, total_tools: totalTools }, prepared);
+    assert.equal(verdict.overallState, expected);
+    assert.equal(verdict.headline === 'No flags detected', expected === 'clean');
+  });
+}
