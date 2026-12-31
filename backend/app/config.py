@@ -20,13 +20,9 @@ class Settings(BaseSettings):
         default="redis://localhost:6379/0",
         validation_alias=AliasChoices("REDIS_URL", "redis_url"),
     )
-    rate_limit_enabled: bool = True
     upload_rate_limit: str = "10/10minutes"
     read_rate_limit: str = "120/minute"
-    rate_limit_key_prefix: str = Field(default="tartarus:rl", min_length=1)
     max_queue_length: int = Field(default=50, gt=0)
-    queue_full_retry_after_seconds: int = Field(default=30, gt=0)
-    redis_socket_timeout_seconds: float = Field(default=2, gt=0)
 
     @field_validator("upload_rate_limit", "read_rate_limit")
     @classmethod

@@ -10,7 +10,6 @@ from limits import parse
 from redis.exceptions import RedisError
 from slowapi import Limiter
 from starlette.concurrency import run_in_threadpool
-from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -18,6 +17,7 @@ from app.config import settings
 from app.workers import queue
 
 logger = logging.getLogger(__name__)
+KEY_PREFIX = "tartarus:rl"
 READ_PATH = re.compile(r"/api/submissions/[^/]+(?:/files/.*)?")
 
 
@@ -32,18 +32,12 @@ def client_ip(request):
 
 
 def unavailable(full=False):
-    delay = settings.queue_full_retry_after_seconds
-    return JSONResponse(
-        {
-            "detail": "Analysis queue is full."
-            if full
-            else "Analysis service unavailable.",
-            "error_code": "queue_full" if full else "service_unavailable",
-            "retry_after": delay,
-        },
-        status_code=503,
-        headers={"Retry-After": str(delay)},
+    detail = (
+        "Analysis queue is full. Please try again later."
+        if full
+        else "Analysis service unavailable."
     )
+    return JSONResponse({"detail": detail}, status_code=503)
 
 
 class QueueCapacityMiddleware:
@@ -68,7 +62,6 @@ class QueueCapacityMiddleware:
 class RateLimitMiddleware:
     def __init__(self, app, config=settings):
         self.app = app
-        self.config = config
         self.rules = {
             "upload": config.upload_rate_limit,
             "reads": config.read_rate_limit,
@@ -83,32 +76,23 @@ class RateLimitMiddleware:
 
     def check(self, bucket, host):
         item = self.items[bucket]
-        keys = (self.config.rate_limit_key_prefix, bucket, host)
-        allowed = self.strategy.hit(item, *keys)
-        reset, remaining = self.strategy.get_window_stats(item, *keys)
-        headers = {
-            "X-RateLimit-Limit": str(item.amount),
-            "X-RateLimit-Remaining": str(remaining if allowed else 0),
-            "X-RateLimit-Reset": str(math.ceil(reset)),
-        }
-        if allowed:
-            return headers, None
+        keys = (KEY_PREFIX, bucket, host)
+        if self.strategy.hit(item, *keys):
+            return None
+        reset, _ = self.strategy.get_window_stats(item, *keys)
         delay = max(1, math.ceil(reset - time.time()))
-        headers["Retry-After"] = str(delay)
-        return headers, JSONResponse(
+        return JSONResponse(
             {
                 "detail": "Too many requests. Please try again later.",
-                "error_code": "rate_limited",
                 "scope": bucket,
                 "limit": self.rules[bucket],
-                "retry_after": delay,
             },
             status_code=429,
-            headers=headers,
+            headers={"Retry-After": str(delay)},
         )
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or not self.config.rate_limit_enabled:
+        if scope["type"] != "http":
             return await self.app(scope, receive, send)
         if scope["method"] == "POST" and scope["path"] == "/api/upload":
             bucket = "upload"
@@ -118,7 +102,7 @@ class RateLimitMiddleware:
             return await self.app(scope, receive, send)
 
         try:
-            headers, rejection = await run_in_threadpool(
+            rejection = await run_in_threadpool(
                 self.check, bucket, client_ip(Request(scope))
             )
         except RedisError:
@@ -129,9 +113,4 @@ class RateLimitMiddleware:
         if rejection:
             return await rejection(scope, receive, send)
 
-        async def send_with_headers(message):
-            if message["type"] == "http.response.start":
-                MutableHeaders(scope=message).update(headers)
-            await send(message)
-
-        await self.app(scope, receive, send_with_headers)
+        await self.app(scope, receive, send)

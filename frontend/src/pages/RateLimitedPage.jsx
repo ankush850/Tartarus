@@ -1,8 +1,6 @@
 import { createElement, useEffect, useState } from 'react';
 import { BookOpen, Flag, Terminal } from 'lucide-react';
-import { Link, useLocation } from 'react-router-dom';
-import { usePageTitle } from '../hooks/usePageTitle';
-import { storedLimit } from '../lib/rateLimit';
+import { Link } from 'react-router-dom';
 import { ROUTES } from '../lib/routes';
 
 const links = [
@@ -19,33 +17,17 @@ function describe(rule, reads) {
   return `${count} ${noun}${count === '1' ? '' : 's'} every ${interval === '1' ? unit : interval + ' ' + unit + 's'}`;
 }
 
-export default function RateLimitedPage() {
-  usePageTitle('Rate limit');
-  const { state } = useLocation();
-  const [limit] = useState(() => state ?? storedLimit());
+export default function RateLimitedPage({ limit, onRetry }) {
   const [now, setNow] = useState(Date.now);
-  const seconds = Math.max(0, Math.ceil(((limit?.until ?? 0) - now) / 1000));
+  const seconds = Math.max(0, Math.ceil((limit.until - now) / 1000));
   const waiting = seconds > 0;
 
   useEffect(() => {
-    if (!waiting) {
-      storedLimit();
-      return;
-    }
+    if (!waiting) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [waiting]);
 
-  if (!limit) {
-    return (
-      <section className="text-center py-16">
-        <h1 className="text-3xl font-bold mb-5">No active countdown</h1>
-        <Link className="btn btn-primary" to={ROUTES.UPLOAD}>
-          Back to upload
-        </Link>
-      </section>
-    );
-  }
   const reads = limit.scope === 'reads';
   const time = new Date(limit.until).toLocaleTimeString([], {
     hour: '2-digit',
@@ -55,8 +37,6 @@ export default function RateLimitedPage() {
   const countdown = [Math.floor(seconds / 60), seconds % 60]
     .map((n) => String(n).padStart(2, '0'))
     .join(':');
-  const returnTo =
-    reads && /^\/result\/[\w-]+(\?.*)?$/.test(limit.returnTo) ? limit.returnTo : ROUTES.UPLOAD;
 
   return (
     <section className="grid items-center gap-7 md:grid-cols-[1fr_0.9fr] md:gap-12 md:pt-16">
@@ -66,9 +46,9 @@ export default function RateLimitedPage() {
         </h1>
         {waiting ? (
           <p className="mt-4 text-[17px] text-ink-muted">
-            {limit.limit && (
+            {limit.rule && (
               <>
-                Each visitor gets <strong className="text-ink">{describe(limit.limit, reads)}</strong> so
+                Each visitor gets <strong className="text-ink">{describe(limit.rule, reads)}</strong> so
                 the service stays available for everyone.{' '}
               </>
             )}
@@ -76,9 +56,9 @@ export default function RateLimitedPage() {
             <strong className="text-ink tabular-nums">{time}</strong>.
           </p>
         ) : (
-          <Link className="btn btn-primary mt-6" to={returnTo} replace>
+          <button type="button" className="btn btn-primary mt-6" onClick={onRetry}>
             Try again
-          </Link>
+          </button>
         )}
         <div className="mt-9 grid max-w-[460px] gap-2">
           <h2 className="mb-1 text-sm font-semibold text-ink-muted">

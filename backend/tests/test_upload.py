@@ -593,8 +593,7 @@ def test_capacity_lost_after_staging(upload_client):
     app.dependency_overrides[get_job_enqueuer] = lambda: full
     response = send_image(client, image_bytes())
     assert response.status_code == 503
-    assert response.json()["error_code"] == "queue_full"
-    assert int(response.headers["Retry-After"]) == settings.queue_full_retry_after_seconds
+    assert "queue is full" in response.json()["detail"]
     assert next(iter(repository.submissions.values())).status == "failed"
 
 
@@ -628,5 +627,5 @@ def test_failed_enqueue_recovers_on_identical_reupload(upload_client):
 
 @pytest.fixture(autouse=True)
 def isolate_http_tests(monkeypatch):
-    monkeypatch.setattr(settings, "rate_limit_enabled", False)
+    monkeypatch.setattr("app.middleware.ratelimit.RateLimitMiddleware.check", lambda *_: None)
     monkeypatch.setattr("app.workers.queue.check_capacity", lambda: None)

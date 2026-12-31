@@ -457,4 +457,4 @@ def test_cross_segment_passphrase_redacts_dir_and_name_in_files_and_meta(
 
 @pytest.fixture(autouse=True)
 def isolate_http_tests(monkeypatch):
-    monkeypatch.setattr(settings, "rate_limit_enabled", False)
+    monkeypatch.setattr("app.middleware.ratelimit.RateLimitMiddleware.check", lambda *_: None)

@@ -20,7 +20,7 @@ class QueueFullError(Exception):
 
 
 def redis_options():
-    timeout = settings.redis_socket_timeout_seconds
+    timeout = 2
     return {
         "socket_connect_timeout": timeout,
         "socket_timeout": timeout,

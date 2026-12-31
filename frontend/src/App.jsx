@@ -1,5 +1,4 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
-import RateLimitedPage from './pages/RateLimitedPage';
 import Layout from './components/Layout';
 import { ROUTES } from './lib/routes';
 import UploadPage from './pages/UploadPage';
@@ -16,7 +15,6 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route element={<Layout />}>
-          <Route path={ROUTES.RATE_LIMITED} element={<RateLimitedPage />} />
           <Route path={ROUTES.UPLOAD} element={<UploadPage />} />
           <Route path={ROUTES.RESULT} element={<ResultPage />} />
           <Route path={ROUTES.HISTORY} element={<HistoryPage />} />

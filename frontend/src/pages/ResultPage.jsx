@@ -1,4 +1,3 @@
-import { rememberLimit, retrySeconds } from '../lib/rateLimit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -11,6 +10,7 @@ import {
   Loader2,
   RefreshCw,
 } from 'lucide-react';
+import RateLimitedPage from './RateLimitedPage';
 import BitPlaneViewer from '../components/BitPlaneViewer';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { ROUTES } from '../lib/routes';
@@ -21,13 +21,12 @@ const RESULT_TABS = [
 ];
 
 const TERMINAL_STATUSES = new Set(['done', 'completed', 'failed', 'expired']);
-const TRANSIENT_HTTP_STATUSES = new Set([408]);
 const POLL_INTERVAL_MS = 2000;
 const MAX_BACKOFF_MS = 16000;
 const MAX_TRANSIENT_RETRIES = 5;
 
 function isTransientHttpStatus(status) {
-  return status >= 500 || TRANSIENT_HTTP_STATUSES.has(status);
+  return status >= 500 || status === 408;
 }
 
 export default function ResultPage() {
@@ -43,6 +42,7 @@ export default function ResultPage() {
   const [fetchState, setFetchState] = useState('loading');
   const [errorDetail, setErrorDetail] = useState('');
   const [transientNotice, setTransientNotice] = useState('');
+  const [rateLimit, setRateLimit] = useState(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const tabRefs = useRef([]);
 
@@ -113,20 +113,12 @@ export default function ResultPage() {
 
           if (cancelled) return;
           if (res.status === 429) {
-            const seconds = retrySeconds(res.headers.get('Retry-After'), payload?.retry_after);
-            const state = rememberLimit('reads', payload?.limit, seconds, window.location.pathname + window.location.search);
-            setTransientNotice(
-              <Link className="underline" to={ROUTES.RATE_LIMITED} state={state}>
-                Read limit reached. Retrying in {seconds}s. View countdown
-              </Link>,
-            );
-            const resume = () => {
-              if (cancelled) return;
-              const delay = state.until - Date.now();
-              if (delay > 0) pollTimer = window.setTimeout(resume, Math.min(delay, 2147483647));
-              else fetchSubmission(true);
-            };
-            resume();
+            setRateLimit({
+              id,
+              scope: 'reads',
+              rule: payload?.limit,
+              until: Date.now() + Number(res.headers.get('Retry-After')) * 1000,
+            });
             return;
           }
 
@@ -199,8 +191,13 @@ export default function ResultPage() {
   };
 
   const handleRetryFetch = () => {
+    setRateLimit(null);
     setReloadNonce((n) => n + 1);
   };
+
+  if (rateLimit && rateLimit.id === id && !demoMode) {
+    return <RateLimitedPage limit={rateLimit} onRetry={handleRetryFetch} />;
+  }
 
   const handleTabKeyDown = (e, index) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
@@ -441,10 +438,10 @@ export default function ResultPage() {
             <Loader2 className="h-4 w-4 shrink-0 animate-spin text-gold" aria-hidden="true" />
             <span>{transientNotice}</span>
           </div>
-          {typeof transientNotice === 'string' && <button type="button" onClick={handleRetryFetch} className="btn btn-outline btn-sm h-7 px-2.5">
+          <button type="button" onClick={handleRetryFetch} className="btn btn-outline btn-sm h-7 px-2.5">
             <RefreshCw className="h-3 w-3" aria-hidden="true" />
             Retry now
-          </button>}
+          </button>
         </div>
       )}
 
