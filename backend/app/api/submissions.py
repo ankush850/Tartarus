@@ -30,6 +30,11 @@ class SubmissionStatusResponse(BaseModel):
     completed_tools: int = Field(ge=0)
     total_tools: int = Field(ge=0)
     results: list[ToolResult]
+    filename: str | None = None
+    mime: str | None = None
+    size: int | None = None
+    sha256: str | None = None
+    expires_at: datetime | None = None
 
 
 def _is_expired(status: str, expires_at: datetime) -> bool:
@@ -132,6 +137,11 @@ async def get_submission_status(
             completed_tools=finished_tools,
             total_tools=total_tools,
             results=results,
+            filename=submission.filename,
+            mime=submission.mime,
+            size=submission.size,
+            sha256=submission.sha256,
+            expires_at=submission.expires_at,
         )
 
     progress = 0
@@ -145,6 +155,11 @@ async def get_submission_status(
         completed_tools=finished_tools,
         total_tools=total_tools,
         results=results,
+        filename=submission.filename,
+        mime=submission.mime,
+        size=submission.size,
+        sha256=submission.sha256,
+        expires_at=submission.expires_at,
     )
 
 

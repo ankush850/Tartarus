@@ -808,8 +808,14 @@ def test_get_submission_status_api_states_and_progress(tmp_path: Path) -> None:
     # Queued -> 0%
     r1 = client.get("/api/submissions/sub-api")
     assert r1.status_code == 200
-    assert r1.json()["status"] == "queued"
-    assert r1.json()["progress"] == 0
+    body1 = r1.json()
+    assert body1["status"] == "queued"
+    assert body1["progress"] == 0
+    assert body1["filename"] == sub.filename
+    assert body1["mime"] == sub.mime
+    assert body1["size"] == sub.size
+    assert body1["sha256"] == sub.sha256
+    assert body1["expires_at"] is not None
 
     # Running with 1 of 2 finished -> 50%
     sub.status = "running"
@@ -833,13 +839,17 @@ def test_get_submission_status_api_states_and_progress(tmp_path: Path) -> None:
     assert body2["completed_tools"] == 1
     assert body2["total_tools"] == 2
     assert len(body2["results"]) == 1
+    assert body2["filename"] == sub.filename
 
     # Completed -> mapped to "done" and 100%
     sub.status = "completed"
     r3 = client.get("/api/submissions/sub-api")
     assert r3.status_code == 200
-    assert r3.json()["status"] == "done"
-    assert r3.json()["progress"] == 100
+    body3 = r3.json()
+    assert body3["status"] == "done"
+    assert body3["progress"] == 100
+    assert body3["filename"] == sub.filename
+    assert body3["sha256"] == sub.sha256
 
     # Past expires_at -> mapped to "expired" and hides results before TTL reaper deletes doc
     sub.expires_at = datetime.now(UTC) - timedelta(seconds=1)
@@ -851,6 +861,8 @@ def test_get_submission_status_api_states_and_progress(tmp_path: Path) -> None:
     assert body4["completed_tools"] == 0
     assert body4["total_tools"] == 0
     assert body4["results"] == []
+    assert body4["filename"] is None
+    assert body4["sha256"] is None
 
 
 def test_process_submission_runs_merged_file_size_analyzer_end_to_end(

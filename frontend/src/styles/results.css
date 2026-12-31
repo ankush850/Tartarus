@@ -1,0 +1,151 @@
+/*
+ * Scoped styles for the Results page, matching design/VyomVyas4765 ("Abyss").
+ * Wrapped in @layer components so Tailwind utilities (hidden, md:grid, etc.) take precedence.
+ * Uses existing design tokens exclusively so light and dark modes stay in sync.
+ */
+
+@layer components {
+  .result-surface {
+    box-shadow: var(--edge);
+  }
+
+  .result-floating {
+    box-shadow: var(--shadow), var(--edge);
+  }
+
+  .result-mono-data {
+    font-family: var(--font-mono);
+    font-feature-settings: 'zero';
+    font-variant-numeric: tabular-nums;
+  }
+
+  .result-tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Tool cards: subtle crimson paper tint when an analyzer finds something */
+  .result-tool-card {
+    --card-bg: var(--paper-raised);
+    background: var(--card-bg);
+    box-shadow: var(--edge);
+  }
+
+  .result-tool-card--found {
+    --card-bg: color-mix(in srgb, var(--paper-raised) 91%, var(--crimson));
+  }
+
+  .result-tool-card--timeout {
+    --card-bg: color-mix(in srgb, var(--paper-raised) 95%, var(--gold));
+  }
+
+  /* Ink-stamp status badges (vermilion seal for found, solid fill for error) */
+  .result-stamp {
+    --stamp-color: var(--crimson);
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.375rem;
+    height: 26px;
+    padding: 0 10px 0 8px;
+    border-radius: 5px;
+    color: var(--stamp-color);
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    font-weight: 750;
+    line-height: 1;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    transform: rotate(-2.5deg);
+    box-shadow:
+      inset 0 0 0 1.5px var(--stamp-color),
+      inset 0 0 0 3.5px var(--card-bg, var(--paper-raised)),
+      inset 0 0 0 4.5px color-mix(in srgb, var(--stamp-color) 42%, transparent);
+  }
+
+  .result-stamp--found {
+    --stamp-color: var(--crimson);
+  }
+
+  .result-stamp--nothing {
+    --stamp-color: var(--green);
+  }
+
+  .result-stamp--timeout {
+    --stamp-color: var(--gold);
+  }
+
+  .result-stamp--error {
+    --stamp-color: var(--crimson);
+    background: var(--crimson);
+    color: var(--paper);
+    box-shadow: inset 0 0 0 1.5px var(--crimson);
+  }
+
+  .result-stamp--skipped {
+    --stamp-color: var(--ink-muted);
+  }
+
+  /* Ceremonial circular "CAPTURED" seal: the one place Shippori Mincho appears */
+  .result-seal {
+    place-items: center;
+    width: 124px;
+    height: 124px;
+    border-radius: 9999px;
+    color: var(--crimson);
+    font-family: var(--font-display);
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: 0.04em;
+    text-align: center;
+    text-transform: uppercase;
+    white-space: nowrap;
+    transform: rotate(-12deg);
+    box-shadow:
+      inset 0 0 0 2.5px var(--crimson),
+      inset 0 0 0 7px var(--paper-raised),
+      inset 0 0 0 8.5px var(--crimson);
+  }
+
+  .result-seal-sub {
+    display: block;
+    margin-top: 4px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .result-flag-mark {
+    background: var(--blossom);
+    color: var(--crimson);
+    border-radius: 3px;
+    padding: 0 3px;
+    font-weight: 600;
+  }
+
+  .result-tab-indicator {
+    background: var(--paper-high);
+    box-shadow:
+      inset 0 -2px 0 var(--crimson),
+      var(--edge);
+  }
+
+  .result-tabs-scroll {
+    scrollbar-width: none;
+  }
+
+  .result-tabs-scroll::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .result-stamp,
+  .result-seal {
+    transition: none;
+  }
+}

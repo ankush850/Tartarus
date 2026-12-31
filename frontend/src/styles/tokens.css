@@ -26,6 +26,9 @@
   --blossom: #f5c6d1;
   --gold: #855a0c;
   --green: #2f6842;
+  --glow: 179 21 47;
+  --shadow: 0 24px 50px -24px rgb(60 30 20 / 0.35), 0 2px 6px rgb(60 30 20 / 0.12);
+  --edge: inset 0 1px 0 rgb(255 255 255 / 0.9);
 }
 
 .dark {
@@ -42,4 +45,7 @@
   --blossom: #4a1f29;
   --gold: #f0bd5c;
   --green: #6fd39a;
+  --glow: 255 76 96;
+  --shadow: 0 24px 60px -20px rgb(0 0 0 / 0.75), 0 2px 6px rgb(0 0 0 / 0.5);
+  --edge: inset 0 1px 0 rgb(255 255 255 / 0.06);
 }
