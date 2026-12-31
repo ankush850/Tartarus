@@ -84,6 +84,7 @@ export default function ResultPage() {
 
     async function fetchSubmission(isPoll = false) {
       if (!isPoll) {
+        setRateLimit(null);
         setFetchState('loading');
         setErrorDetail('');
         setTransientNotice('');
@@ -137,6 +138,7 @@ export default function ResultPage() {
         const data = await res.json();
         if (cancelled) return;
 
+        setRateLimit(null);
         transientFailures = 0;
         setSubmission(data);
         setErrorDetail('');

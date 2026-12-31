@@ -18,7 +18,7 @@ from app.workers import queue
 
 logger = logging.getLogger(__name__)
 KEY_PREFIX = "tartarus:rl"
-READ_PATH = re.compile(r"/api/submissions/[^/]+(?:/files/.*)?")
+READ_PATH = re.compile(r"/api/submissions/[^/]+(?:/files/.*|/events)?")
 
 
 def client_ip(request):

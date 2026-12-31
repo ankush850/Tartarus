@@ -74,6 +74,18 @@ def test_shared_quota_and_independent_buckets(config):
     assert other.post(upload).status_code == 200
 
 
+def test_event_stream_reconnects_share_the_read_quota(config):
+    api = client(config)
+    path = "/api/submissions/example"
+    assert api.get(path + "/events").status_code == 200
+    assert api.get(path).status_code == 200
+    reconnect = api.get(path + "/events")
+    assert reconnect.status_code == 429
+    assert reconnect.json()["scope"] == "reads"
+    assert int(reconnect.headers["Retry-After"]) > 0
+    assert api.post("/api/upload").status_code == 200
+
+
 def test_expiry(config):
     config.upload_rate_limit = "1/second"
     api = client(config)

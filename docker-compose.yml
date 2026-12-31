@@ -33,6 +33,8 @@ services:
       - "8000:8000"
     environment:
       APP_VERSION: ${APP_VERSION:-0.1.0}
+      # Only the Vite proxy may supply the client address to Uvicorn.
+      FORWARDED_ALLOW_IPS: "172.30.229.2"
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       UPLOAD_RATE_LIMIT: "${UPLOAD_RATE_LIMIT:-10/10minutes}"
@@ -41,6 +43,9 @@ services:
       MONGO_URI: ${MONGO_URI:-mongodb://mongo:27017/tartarus}
       UPLOAD_DIR: /app/uploads
       UPLOAD_PASSWORD_KEY: ${UPLOAD_PASSWORD_KEY:-}
+    networks:
+      - default
+      - proxy
     volumes:
       - ./backend/app:/app/app
       - uploads_data:/app/uploads
@@ -86,12 +91,22 @@ services:
     environment:
       VITE_UPLOAD_API_URL: /api/upload
       VITE_API_PROXY_TARGET: http://api:8000
+    networks:
+      proxy:
+        ipv4_address: 172.30.229.2
     volumes:
       - ./frontend:/app
       - /app/node_modules
     depends_on:
       api:
         condition: service_healthy
+
+networks:
+  proxy:
+    ipam:
+      config:
+        - subnet: 172.30.229.0/24
+          ip_range: 172.30.229.128/25
 
 volumes:
   mongo_data:
