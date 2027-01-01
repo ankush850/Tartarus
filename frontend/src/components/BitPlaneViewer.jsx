@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -22,6 +31,7 @@ import {
   appendRetryParam,
   buildPlaneCatalog,
   downloadPlaneImage,
+  fetchPlaneBlob,
   renderSamplePlaneDataUrl,
 } from './bitPlaneHelpers';
 
@@ -64,6 +74,41 @@ function getPlaneSrc(plane, preferFull = false, retryCount = 0) {
   const remote = preferFull ? plane.fullSrc || plane.previewSrc : plane.previewSrc || plane.fullSrc;
   if (!remote) return '';
   return appendRetryParam(remote, retryCount);
+}
+
+const ReadLimitContext = createContext(null);
+
+// Native image errors hide the status and Retry-After header. Fetch remote
+// images once and render a local URL for the lifetime of this preview.
+function PlaneImage({ src, alt, onError, ...props }) {
+  const reportLimit = useContext(ReadLimitContext);
+  const [image, setImage] = useState(null);
+  const handleFailure = useEffectEvent(() => onError());
+  const local = /^(data|blob):/.test(src);
+
+  useEffect(() => {
+    if (local || !src) return;
+    const controller = new AbortController();
+    let url;
+    fetchPlaneBlob(src, alt, controller.signal)
+      .then((blob) => {
+        if (controller.signal.aborted) return;
+        url = URL.createObjectURL(blob);
+        setImage({ src, url });
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        if (error.rateLimit && reportLimit) reportLimit(error.rateLimit);
+        else handleFailure();
+      });
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [src, alt, local, reportLimit]);
+
+  if (!local && image?.src !== src) return null;
+  return <img src={local ? src : image.url} alt={alt} onError={onError} {...props} />;
 }
 
 function PlaneTile({
@@ -155,7 +200,7 @@ function PlaneTile({
               {!loaded && (
                 <div className="absolute inset-0 animate-pulse bg-paper-high" aria-hidden="true" />
               )}
-              <img
+              <PlaneImage
                 key={`${plane.key}-${retryCount}`}
                 src={imgSrc}
                 alt={plane.title}
@@ -412,7 +457,7 @@ function CompareViewport({
             </button>
           </div>
         ) : (
-          <img
+          <PlaneImage
             key={`${plane.key}-${retryCount}`}
             src={src}
             alt={plane.title}
@@ -863,7 +908,7 @@ function LightboxModal({
               </button>
             </div>
           ) : (
-            <img
+            <PlaneImage
               key={`${plane.key}-${retryCount}`}
               src={fullSrc}
               alt={plane.title}
@@ -904,7 +949,15 @@ function LightboxModal({
  * with lazy loading, zoom/pan lightbox, side-by-side compare mode, and individual downloads.
  * Sample images are strictly opt-in via demoMode; real submissions show explicit error/retry states.
  */
-export default function BitPlaneViewer({
+export default function BitPlaneViewer({ onRateLimit, ...props }) {
+  return (
+    <ReadLimitContext value={onRateLimit}>
+      <PlaneViewer {...props} />
+    </ReadLimitContext>
+  );
+}
+
+function PlaneViewer({
   toolResult = null,
   views = null,
   submissionId = '',
@@ -912,6 +965,7 @@ export default function BitPlaneViewer({
   demoMode = false,
   onExitDemo = null,
 }) {
+  const reportLimit = useContext(ReadLimitContext);
   const catalog = useMemo(
     () => buildPlaneCatalog({ toolResult, views, submissionId, fileBaseUrl, demoMode }),
     [toolResult, views, submissionId, fileBaseUrl, demoMode],
@@ -1005,6 +1059,10 @@ export default function BitPlaneViewer({
       try {
         await downloadPlaneImage(plane, submissionId);
       } catch (err) {
+        if (err.rateLimit && reportLimit) {
+          reportLimit(err.rateLimit);
+          return;
+        }
         setDownloadError({
           plane,
           message: err?.message || `Failed to download ${plane.title}.`,
@@ -1013,7 +1071,7 @@ export default function BitPlaneViewer({
         setDownloadingKey((current) => (current === plane.key ? null : current));
       }
     },
-    [submissionId],
+    [submissionId, reportLimit],
   );
 
   const handleCompareReset = useCallback(() => {

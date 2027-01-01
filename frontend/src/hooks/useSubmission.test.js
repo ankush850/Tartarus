@@ -465,6 +465,30 @@ describe('useSubmission hook lifecycle', () => {
     globalThis.fetch = originalFetch;
   });
 
+  it('handles artifact throttling after completion without an early retry', async () => {
+    let requests = 0;
+    globalThis.fetch = async () => {
+      requests++;
+      return makeJsonResponse({ submission_id: 'sub-A', status: 'done' });
+    };
+    const harness = createHookHarness(useSubmission, ['sub-A']);
+    await env.flushMicrotasks();
+    assert.equal(harness.current.submission.status, 'done');
+    const report = harness.current.reportReadLimit;
+    const until = Date.now() + 60000;
+    report({ scope: 'reads', until });
+    report({ scope: 'reads', until: until - 10000 });
+    assert.equal(harness.current.rateLimit.until, until);
+    assert.equal(harness.current.fetchState, 'rate_limited');
+    harness.current.retry();
+    await env.advanceTimersByTime(POLL_INTERVAL_MS * 2);
+    assert.equal(requests, 1);
+    harness.rerender('sub-B');
+    report({ scope: 'reads', until });
+    assert.equal(harness.current.rateLimit, null);
+    harness.unmount();
+  });
+
   it('shows the read cooldown and clears it when leaving and returning to a submission', async () => {
     const requests = [];
     globalThis.fetch = async (url) => {

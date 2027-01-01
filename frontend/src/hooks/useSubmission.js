@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { parseRateLimit } from '../lib/rateLimit.js';
 
 export const TERMINAL_STATUSES = new Set(['done', 'completed', 'failed', 'expired']);
 export const POLL_INTERVAL_MS = 2000;
@@ -214,9 +215,15 @@ export function useSubmission(submissionId, { enabled = true } = {}) {
   const [rateLimit, setRateLimit] = useState(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
+  const limitHandler = useRef(null);
+  const reportReadLimit = useCallback((limit) => {
+    limitHandler.current?.(submissionId, limit);
+  }, [submissionId]);
+
   const retry = useCallback(() => {
+    if (rateLimit?.id === submissionId && rateLimit.until > Date.now()) return;
     setReloadNonce((n) => n + 1);
-  }, []);
+  }, [rateLimit, submissionId]);
 
   useEffect(() => {
     if (!submissionId || !enabled) {
@@ -273,6 +280,18 @@ export function useSubmission(submissionId, { enabled = true } = {}) {
       closeEventSource();
       activeController?.abort();
       activeController = null;
+    };
+
+    // Artifact responses can exhaust the quota even after the terminal snapshot.
+    limitHandler.current = (id, limit) => {
+      if (disposed || id !== submissionId) return;
+      rateLimited = true;
+      teardownAll();
+      setRateLimit((previous) =>
+        previous?.id === id && previous.until > limit.until ? previous : { ...limit, id },
+      );
+      setConnectionMode('closed');
+      setFetchState('rate_limited');
     };
 
     const schedulePoll = (delayMs = POLL_INTERVAL_MS) => {
@@ -446,17 +465,7 @@ export function useSubmission(submissionId, { enabled = true } = {}) {
           if (disposed || paused || activeController !== controller) return;
 
           if (res.status === 429) {
-            rateLimited = true;
-            teardownAll();
-            const delay = Number(res.headers.get('Retry-After'));
-            setRateLimit({
-              id: submissionId,
-              scope: 'reads',
-              rule: payload?.limit,
-              until: Date.now() + (Number.isSafeInteger(delay) && delay > 0 ? delay : 1) * 1000,
-            });
-            setConnectionMode('closed');
-            setFetchState('rate_limited');
+            reportReadLimit(parseRateLimit(res.headers.get('Retry-After'), payload, 'reads'));
             return;
           }
 
@@ -544,6 +553,7 @@ export function useSubmission(submissionId, { enabled = true } = {}) {
 
     return () => {
       disposed = true;
+      limitHandler.current = null;
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('pagehide', handlePageHide);
@@ -551,7 +561,7 @@ export function useSubmission(submissionId, { enabled = true } = {}) {
       window.removeEventListener('beforeunload', handlePageHide);
       teardownAll();
     };
-  }, [submissionId, enabled, reloadNonce]);
+  }, [submissionId, enabled, reloadNonce, reportReadLimit]);
 
   const scopedSubmission =
     submission && (!submission.submission_id || submission.submission_id === submissionId)
@@ -565,6 +575,7 @@ export function useSubmission(submissionId, { enabled = true } = {}) {
     errorDetail: submissionId && enabled ? errorDetail : '',
     transientNotice: submissionId && enabled ? transientNotice : '',
     rateLimit: enabled && rateLimit?.id === submissionId ? rateLimit : null,
+    reportReadLimit,
     retry,
   };
 }

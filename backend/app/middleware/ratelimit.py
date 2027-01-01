@@ -86,6 +86,7 @@ class RateLimitMiddleware:
                 "detail": "Too many requests. Please try again later.",
                 "scope": bucket,
                 "limit": self.rules[bucket],
+                "retry_after": delay,
             },
             status_code=429,
             headers={"Retry-After": str(delay)},

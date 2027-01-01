@@ -1,3 +1,5 @@
+import { parseRateLimit } from '../lib/rateLimit.js';
+
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB
 
 export const SUPPORTED_FORMATS = ['PNG', 'JPEG', 'BMP', 'GIF', 'WEBP', 'TIFF'];
@@ -196,10 +198,7 @@ function uploadWithXhr(endpoint, formData, onProgress) {
       }
       const error = new Error(message);
       if (xhr.status === 429) {
-        error.rateLimit = {
-          rule: body?.limit,
-          until: Date.now() + Number(xhr.getResponseHeader('Retry-After')) * 1000,
-        };
+        error.rateLimit = parseRateLimit(xhr.getResponseHeader('Retry-After'), body, 'upload');
       }
       reject(error);
     });

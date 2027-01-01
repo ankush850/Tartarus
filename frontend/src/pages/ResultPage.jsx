@@ -39,8 +39,9 @@ export default function ResultPage() {
   const defaultTab = demoMode ? 'bit-planes' : 'overview';
   const activeTab = RESULT_TABS.some((t) => t.id === tabParam) ? tabParam : defaultTab;
 
-  const { submission, fetchState, connectionMode, errorDetail, transientNotice, rateLimit, retry } =
-    useSubmission(id, { enabled: !demoMode });
+  const {
+    submission, fetchState, connectionMode, errorDetail, transientNotice, rateLimit, reportReadLimit, retry,
+  } = useSubmission(id, { enabled: !demoMode });
 
   const tabRefs = useRef([]);
 
@@ -263,7 +264,14 @@ export default function ResultPage() {
       );
     }
 
-    return <BitPlaneViewer toolResult={bitPlanesResult} submissionId={id} />;
+    return (
+      <BitPlaneViewer
+        key={id}
+        toolResult={bitPlanesResult}
+        submissionId={id}
+        onRateLimit={reportReadLimit}
+      />
+    );
   };
 
   return (
