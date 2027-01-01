@@ -466,7 +466,9 @@ describe('useSubmission hook lifecycle', () => {
     globalThis.fetch = originalFetch;
   });
 
-  it('handles artifact throttling after completion without an early retry', async () => {
+  it('retries only the blocked artifact after cooldown with one read available', async (t) => {
+    let now = 1000;
+    t.mock.method(Date, 'now', () => now);
     let requests = 0;
     globalThis.fetch = async () => {
       requests++;
@@ -474,18 +476,30 @@ describe('useSubmission hook lifecycle', () => {
     };
     const harness = createHookHarness(useSubmission, ['sub-A']);
     await env.flushMicrotasks();
-    assert.equal(harness.current.submission.status, 'done');
+    const snapshot = harness.current.submission;
+    assert.equal(snapshot.status, 'done');
     const report = harness.current.reportReadLimit;
     const until = Date.now() + 60000;
-    report({ scope: 'reads', until });
-    report({ scope: 'reads', until: until - 10000 });
+    const retryArtifact = t.mock.fn();
+    const otherArtifact = t.mock.fn();
+    assert.equal(report({ scope: 'reads', until }, retryArtifact), true);
+    assert.equal(report({ scope: 'reads', until: until - 10000 }, otherArtifact), false);
     assert.equal(harness.current.rateLimit.until, until);
-    assert.equal(harness.current.fetchState, 'rate_limited');
     harness.current.retry();
     await env.advanceTimersByTime(POLL_INTERVAL_MS * 2);
     assert.equal(requests, 1);
+    assert.equal(retryArtifact.mock.callCount(), 0);
+
+    now = until;
+    harness.current.retry();
+    await env.advanceTimersByTime(POLL_INTERVAL_MS * 2);
+    assert.equal(harness.current.rateLimit, null);
+    assert.equal(harness.current.submission, snapshot);
+    assert.equal(requests, 1);
+    assert.equal(retryArtifact.mock.callCount(), 1);
+    assert.equal(otherArtifact.mock.callCount(), 0);
     harness.rerender('sub-B');
-    report({ scope: 'reads', until });
+    assert.equal(report({ scope: 'reads', until }, retryArtifact), false);
     assert.equal(harness.current.rateLimit, null);
     harness.unmount();
   });

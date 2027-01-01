@@ -216,12 +216,18 @@ export function useSubmission(submissionId, { enabled = true } = {}) {
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const limitHandler = useRef(null);
-  const reportReadLimit = useCallback((limit) => {
-    limitHandler.current?.(submissionId, limit);
+  const reportReadLimit = useCallback((limit, retryArtifact) => {
+    return limitHandler.current?.(submissionId, limit, retryArtifact);
   }, [submissionId]);
 
   const retry = useCallback(() => {
-    if (rateLimit?.id === submissionId && rateLimit.until > Date.now()) return;
+    if (rateLimit?.id === submissionId) {
+      if (rateLimit.until > Date.now()) return;
+      if (rateLimit.retryArtifact) {
+        rateLimit.retryArtifact();
+        return;
+      }
+    }
     setReloadNonce((n) => n + 1);
   }, [rateLimit, submissionId]);
 
@@ -283,15 +289,31 @@ export function useSubmission(submissionId, { enabled = true } = {}) {
     };
 
     // Artifact responses can exhaust the quota even after the terminal snapshot.
-    limitHandler.current = (id, limit) => {
-      if (disposed || id !== submissionId) return;
+    limitHandler.current = (id, limit, retryArtifact) => {
+      if (disposed || id !== submissionId) return false;
+      if (rateLimited) {
+        setRateLimit((previous) => previous && previous.until < limit.until
+          ? { ...previous, until: limit.until }
+          : previous);
+        return false;
+      }
       rateLimited = true;
       teardownAll();
-      setRateLimit((previous) =>
-        previous?.id === id && previous.until > limit.until ? previous : { ...limit, id },
-      );
+      setRateLimit({
+        ...limit,
+        id,
+        retryArtifact: retryArtifact && (() => {
+          if (disposed || !rateLimited) return;
+          rateLimited = false;
+          setRateLimit(null);
+          setFetchState('loaded');
+          retryArtifact();
+          if (!isTerminal) schedulePoll();
+        }),
+      });
       setConnectionMode('closed');
-      setFetchState('rate_limited');
+      if (!retryArtifact) setFetchState('rate_limited');
+      return true;
     };
 
     const schedulePoll = (delayMs = POLL_INTERVAL_MS) => {

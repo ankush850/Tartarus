@@ -83,6 +83,7 @@ const ReadLimitContext = createContext(null);
 function PlaneImage({ src, alt, onError, ...props }) {
   const reportLimit = useContext(ReadLimitContext);
   const [image, setImage] = useState(null);
+  const [attempt, setAttempt] = useState(0);
   const handleFailure = useEffectEvent(() => onError());
   const local = /^(data|blob):/.test(src);
 
@@ -98,14 +99,16 @@ function PlaneImage({ src, alt, onError, ...props }) {
       })
       .catch((error) => {
         if (controller.signal.aborted) return;
-        if (error.rateLimit && reportLimit) reportLimit(error.rateLimit);
-        else handleFailure();
+        if (error.rateLimit && reportLimit?.(error.rateLimit, () => {
+          if (!controller.signal.aborted) setAttempt((count) => count + 1);
+        })) return;
+        handleFailure();
       });
     return () => {
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [src, alt, local, reportLimit]);
+  }, [src, alt, local, reportLimit, attempt]);
 
   if (!local && image?.src !== src) return null;
   return <img src={local ? src : image.url} alt={alt} onError={onError} {...props} />;
@@ -134,10 +137,9 @@ function PlaneTile({
       (entries) => {
         const entry = entries[entries.length - 1];
         if (!entry) return;
-        const visible = entry.isIntersecting;
-        setInView(visible);
-        if (!visible) {
-          setLoaded(false);
+        if (entry.isIntersecting) {
+          setInView(true);
+          observer.disconnect();
         }
       },
       { rootMargin: '250px' },
@@ -1046,7 +1048,7 @@ function PlaneViewer({
   }, []);
 
   const handleDownload = useCallback(
-    async (plane) => {
+    async function download(plane) {
       if (!plane?.available) {
         setDownloadError({
           plane,
@@ -1059,8 +1061,7 @@ function PlaneViewer({
       try {
         await downloadPlaneImage(plane, submissionId);
       } catch (err) {
-        if (err.rateLimit && reportLimit) {
-          reportLimit(err.rateLimit);
+        if (err.rateLimit && reportLimit?.(err.rateLimit, () => download(plane))) {
           return;
         }
         setDownloadError({

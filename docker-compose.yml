@@ -43,6 +43,7 @@ services:
       MONGO_URI: ${MONGO_URI:-mongodb://mongo:27017/tartarus}
       UPLOAD_DIR: /app/uploads
       UPLOAD_PASSWORD_KEY: ${UPLOAD_PASSWORD_KEY:-}
+      SUBMISSION_TTL_SECONDS: ${SUBMISSION_TTL_SECONDS:-86400}
     networks:
       - default
       - proxy
@@ -79,6 +80,25 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+      mongo:
+        condition: service_healthy
+
+  cleanup:
+    image: tartarus-backend:dev
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    command: ["python", "-m", "app.workers.cleanup"]
+    restart: unless-stopped
+    environment:
+      MONGO_URI: ${MONGO_URI:-mongodb://mongo:27017/tartarus}
+      UPLOAD_DIR: /app/uploads
+      SUBMISSION_TTL_SECONDS: ${SUBMISSION_TTL_SECONDS:-86400}
+      CLEANUP_INTERVAL_SECONDS: ${CLEANUP_INTERVAL_SECONDS:-300}
+    volumes:
+      - ./backend/app:/app/app
+      - uploads_data:/app/uploads
+    depends_on:
       mongo:
         condition: service_healthy
 

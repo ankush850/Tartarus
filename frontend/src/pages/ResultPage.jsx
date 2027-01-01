@@ -68,7 +68,7 @@ export default function ResultPage() {
     setSearchParams(next, { replace: true });
   };
 
-  if (rateLimit) {
+  if (rateLimit && !rateLimit.retryArtifact) {
     return <RateLimitedPage limit={rateLimit} onRetry={retry} />;
   }
 
@@ -274,8 +274,8 @@ export default function ResultPage() {
     );
   };
 
-  return (
-    <section className="space-y-6">
+  const result = (
+    <section className="space-y-6" hidden={Boolean(rateLimit)}>
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-2">
@@ -523,5 +523,12 @@ export default function ResultPage() {
         </div>
       )}
     </section>
+  );
+
+  return (
+    <>
+      {rateLimit?.retryArtifact && <RateLimitedPage limit={rateLimit} onRetry={retry} />}
+      {result}
+    </>
   );
 }

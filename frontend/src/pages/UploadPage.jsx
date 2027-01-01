@@ -12,6 +12,14 @@ import {
   startUpload,
   validateImageFile,
 } from '../components/uploadHelpers';
+import { retentionUrl } from '../components/retentionUrl';
+
+function formatRetention(seconds) {
+  const [size, unit] =
+    seconds % 3600 === 0 ? [3600, 'hour'] : seconds % 60 === 0 ? [60, 'minute'] : [1, 'second'];
+  const count = seconds / size;
+  return `${count} ${unit}${count === 1 ? '' : 's'}`;
+}
 
 export default function UploadPage() {
   usePageTitle('Upload');
@@ -27,6 +35,8 @@ export default function UploadPage() {
   const [status, setStatus] = useState('idle');
   const [progress, setProgress] = useState({ loaded: 0, total: 0, percent: 0 });
   const [error, setError] = useState(null);
+
+  const [retentionSeconds, setRetentionSeconds] = useState(null);
 
   const activeUploadRef = useRef(null);
   const redirectTimerRef = useRef(null);
@@ -69,6 +79,17 @@ export default function UploadPage() {
     setProgress({ loaded: 0, total: incomingFile.size, percent: 0 });
     setStatus('ready');
   }, [replacePreviewUrl]);
+
+  // Ask the backend how long uploads are kept, so the notice matches its setting
+  useEffect(() => {
+    const controller = new AbortController();
+    const url = retentionUrl(import.meta.env.VITE_UPLOAD_API_URL);
+    fetch(url, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => setRetentionSeconds(data?.ttl_seconds ?? null))
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   // Support pasting an image directly anywhere on the upload screen
   useEffect(() => {
@@ -239,6 +260,13 @@ export default function UploadPage() {
               onChange={setDeepAnalysis}
               disabled={isLocked}
             />
+
+            <p className="text-[13.5px] leading-snug text-ink-muted">
+              Your image and its results are automatically deleted{' '}
+              {retentionSeconds
+                ? `after ${formatRetention(retentionSeconds)}.`
+                : 'after a limited time.'}
+            </p>
 
             <div className="space-y-1.5 pt-1 text-[13.5px] text-ink-muted">
               <div className="flex items-center gap-2.5">

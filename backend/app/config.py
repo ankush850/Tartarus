@@ -37,6 +37,10 @@ class Settings(BaseSettings):
 
     upload_password_key: SecretStr | None = None
 
+    # Retention: how long uploads and results live, and how often cleanup runs.
+    submission_ttl_seconds: int = Field(default=24 * 60 * 60, gt=0)
+    cleanup_interval_seconds: int = Field(default=300, gt=0)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

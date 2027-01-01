@@ -88,7 +88,7 @@ async def upload_image(
                 mime=stored.mime,
                 size=stored.size,
                 created_at=now,
-                expires_at=now + timedelta(hours=24),
+                expires_at=now + timedelta(seconds=settings.submission_ttl_seconds),
                 options={
                     "deep": deep,
                     "password_fingerprint": password_fingerprint,
