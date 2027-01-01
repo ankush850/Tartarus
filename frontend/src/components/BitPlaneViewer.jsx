@@ -78,12 +78,38 @@ function getPlaneSrc(plane, preferFull = false, retryCount = 0) {
 
 const ReadLimitContext = createContext(null);
 
+function PreviewRetryButton({ alt, until, retry, className }) {
+  const [now, setNow] = useState(Date.now);
+  const waiting = now < until;
+
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [waiting]);
+
+  return (
+    <button
+      type="button"
+      className={className}
+      aria-label={`Retry preview for ${alt}`}
+      disabled={waiting}
+      onClick={() => {
+        if (Date.now() >= until) retry();
+      }}
+    >
+      {waiting ? `Retry in ${Math.ceil((until - now) / 1000)}s` : 'Retry preview'}
+    </button>
+  );
+}
+
 // Native image errors hide the status and Retry-After header. Fetch remote
 // images once and render a local URL for the lifetime of this preview.
-function PlaneImage({ src, alt, onError, ...props }) {
+function PlaneImage({ src, alt, onError, onDeferredRetry, ...props }) {
   const reportLimit = useContext(ReadLimitContext);
   const [image, setImage] = useState(null);
   const [attempt, setAttempt] = useState(0);
+  const [cooldown, setCooldown] = useState(null);
   const handleFailure = useEffectEvent(() => onError());
   const local = /^(data|blob):/.test(src);
 
@@ -99,17 +125,37 @@ function PlaneImage({ src, alt, onError, ...props }) {
       })
       .catch((error) => {
         if (controller.signal.aborted) return;
-        if (error.rateLimit && reportLimit?.(error.rateLimit, () => {
-          if (!controller.signal.aborted) setAttempt((count) => count + 1);
-        })) return;
+        if (error.rateLimit) {
+          const retry = () => {
+            if (controller.signal.aborted) return;
+            setCooldown(null);
+            onDeferredRetry?.(null);
+            setAttempt((count) => count + 1);
+          };
+          if (reportLimit?.(error.rateLimit, retry)) return;
+          const blocked = { src, until: error.rateLimit.until, retry };
+          setCooldown(blocked);
+          onDeferredRetry?.(blocked);
+          return;
+        }
         handleFailure();
       });
     return () => {
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [src, alt, local, reportLimit, attempt]);
+  }, [src, alt, local, reportLimit, attempt, onDeferredRetry]);
 
+  if (!local && cooldown?.src === src) {
+    return (
+      <div className="relative flex h-full flex-col items-center justify-center gap-2 bg-paper-high p-2 text-center">
+        <span className="text-xs text-ink-muted">Preview rate limited</span>
+        {!onDeferredRetry && (
+          <PreviewRetryButton alt={alt} {...cooldown} className="btn btn-outline btn-sm" />
+        )}
+      </div>
+    );
+  }
   if (!local && image?.src !== src) return null;
   return <img src={local ? src : image.url} alt={alt} onError={onError} {...props} />;
 }
@@ -128,6 +174,7 @@ function PlaneTile({
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
+  const [deferredRetry, setDeferredRetry] = useState(null);
 
   useEffect(() => {
     const node = cardRef.current;
@@ -208,6 +255,7 @@ function PlaneTile({
                 alt={plane.title}
                 loading="lazy"
                 decoding="async"
+                onDeferredRetry={setDeferredRetry}
                 onLoad={() => {
                   setLoaded(true);
                   setLoadFailed(false);
@@ -257,6 +305,14 @@ function PlaneTile({
           </div>
         </div>
       </button>
+
+      {deferredRetry && deferredRetry.src === imgSrc && (
+        <PreviewRetryButton
+          alt={plane.title}
+          {...deferredRetry}
+          className="btn btn-outline btn-sm absolute top-1.5 right-1.5 bg-paper"
+        />
+      )}
 
       {loadFailed && plane.available && (
         <button
