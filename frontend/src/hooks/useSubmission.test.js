@@ -244,10 +244,11 @@ function createFakeEnvironment() {
   };
 }
 
-function makeJsonResponse(body, status = 200) {
+function makeJsonResponse(body, status = 200, headers = {}) {
   return {
     ok: status >= 200 && status < 300,
     status,
+    headers: new Headers(headers),
     async json() {
       return body;
     },
@@ -495,10 +496,7 @@ describe('useSubmission hook lifecycle', () => {
       const id = url.split('/').at(-1);
       requests.push(id);
       if (requests.length === 1) {
-        return new Response(JSON.stringify({ limit: '120/minute' }), {
-          status: 429,
-          headers: { 'Retry-After': '60' },
-        });
+        return makeJsonResponse({ limit: '120/minute' }, 429, { 'Retry-After': '60' });
       }
       return makeJsonResponse({ submission_id: id, status: 'done' });
     };
