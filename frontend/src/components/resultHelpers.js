@@ -332,8 +332,10 @@ export function summarizeVerdict(submission, preparedResults) {
   }
 
   const total = preparedResults.length;
+  const missingResults = total < (submission?.total_tools ?? 0);
+  const canSummarizeAll = total > 0 && !missingResults;
   const hasIncompleteChecks = Boolean(
-    counts.error || counts.timeout || counts.skipped || total < (submission?.total_tools ?? 0),
+    counts.error || counts.timeout || counts.skipped || missingResults,
   );
   const status = submission?.status;
   let overallState = 'empty';
@@ -348,13 +350,13 @@ export function summarizeVerdict(submission, preparedResults) {
   } else if (status === 'failed') {
     overallState = 'failed';
     headline = 'Analysis failed';
-  } else if (total > 0 && counts.skipped === total) {
+  } else if (canSummarizeAll && counts.skipped === total) {
     overallState = 'skipped';
     headline = 'Analysis skipped';
-  } else if (total > 0 && counts.error === total) {
+  } else if (canSummarizeAll && counts.error === total) {
     overallState = 'failed';
     headline = 'Analyzers reported errors';
-  } else if (total > 0 && counts.timeout === total) {
+  } else if (canSummarizeAll && counts.timeout === total) {
     overallState = 'timeout';
     headline = 'Analysis timed out';
   } else if (primaryFlag) {
@@ -366,7 +368,7 @@ export function summarizeVerdict(submission, preparedResults) {
   } else if (hasIncompleteChecks) {
     overallState = 'incomplete';
     headline = 'Analysis incomplete';
-  } else if (total > 0 && counts.nothing === total) {
+  } else if (canSummarizeAll && counts.nothing === total) {
     overallState = 'clean';
     headline = 'No flags detected';
   }

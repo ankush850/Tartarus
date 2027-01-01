@@ -149,6 +149,14 @@ const cases = [
   ['complete with findings', 'done', ['found', 'nothing'], 'findings'],
   ['still scanning', 'running', ['nothing'], 'running'],
   ['missing planned result', 'done', ['nothing'], 'incomplete', 2],
+  ['only one of two reported skipped', 'done', ['skipped'], 'incomplete', 2],
+  ['only one of two reported timeout', 'done', ['timeout'], 'incomplete', 2],
+  ['only one of two reported error', 'done', ['error'], 'incomplete', 2],
+  ['two timeouts with a third result missing', 'done', ['timeout', 'timeout'], 'incomplete', 3],
+  ['no planned results returned', 'done', [], 'incomplete', 2],
+  ['partial findings remain visible', 'done', ['found'], 'findings', 2],
+  ['partial timeout while scanning', 'running', ['timeout'], 'running', 2],
+  ['explicit failure with missing results', 'failed', ['skipped'], 'failed', 2],
 ];
 
 for (const [name, status, states, expected, totalTools = states.length] of cases) {
@@ -161,6 +169,8 @@ for (const [name, status, states, expected, totalTools = states.length] of cases
     );
     const verdict = summarizeVerdict({ status, total_tools: totalTools }, prepared);
     assert.equal(verdict.overallState, expected);
+    if (expected === 'incomplete') assert.equal(verdict.headline, 'Analysis incomplete');
+    if (states.length < totalTools) assert.equal(verdict.hasIncompleteChecks, true);
     assert.equal(verdict.headline === 'No flags detected', expected === 'clean');
   });
 }
