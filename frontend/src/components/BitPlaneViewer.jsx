@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -535,6 +536,7 @@ function CompareViewport({
 
 function LightboxModal({
   planes,
+  suspended,
   activeIndex,
   pixelated,
   downloadingKey,
@@ -596,16 +598,18 @@ function LightboxModal({
     onNavigate((activeIndex + 1) % planes.length);
   }, [activeIndex, onNavigate, planes.length, resetView]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (suspended) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     closeBtnRef.current?.focus();
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, []);
+  }, [suspended]);
 
   useEffect(() => {
+    if (suspended) return;
     const onKeyDown = (e) => {
       if (e.key === 'Tab') {
         const modal = modalRef.current;
@@ -655,9 +659,10 @@ function LightboxModal({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [goNext, goPrev, onClose, resetView, zoomIn, zoomOut]);
+  }, [goNext, goPrev, onClose, resetView, suspended, zoomIn, zoomOut]);
 
   useEffect(() => {
+    if (suspended) return;
     const node = stageRef.current;
     if (!node) return undefined;
     const handleWheel = (e) => {
@@ -674,7 +679,7 @@ function LightboxModal({
     };
     node.addEventListener('wheel', handleWheel, { passive: false });
     return () => node.removeEventListener('wheel', handleWheel);
-  }, []);
+  }, [suspended]);
 
   const handlePointerDown = (e) => {
     if (!plane?.available || loadFailed) return;
@@ -1022,6 +1027,7 @@ function PlaneViewer({
   fileBaseUrl = '',
   demoMode = false,
   onExitDemo = null,
+  suspended = false,
 }) {
   const reportLimit = useContext(ReadLimitContext);
   const catalog = useMemo(
@@ -1560,6 +1566,7 @@ function PlaneViewer({
       {lightboxIndex >= 0 && (
         <LightboxModal
           planes={catalog.items}
+          suspended={suspended}
           activeIndex={lightboxIndex}
           pixelated={pixelated}
           downloadingKey={downloadingKey}

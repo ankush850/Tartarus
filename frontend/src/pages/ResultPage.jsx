@@ -270,6 +270,7 @@ export default function ResultPage() {
         toolResult={bitPlanesResult}
         submissionId={id}
         onRateLimit={reportReadLimit}
+        suspended={Boolean(rateLimit)}
       />
     );
   };

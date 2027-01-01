@@ -1,4 +1,4 @@
-import { createElement, useEffect, useState } from 'react';
+import { createElement, useEffect, useRef, useState } from 'react';
 import { BookOpen, Flag, Terminal } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { ROUTES } from '../lib/routes';
@@ -18,9 +18,14 @@ function describe(rule, reads) {
 }
 
 export default function RateLimitedPage({ limit, onRetry }) {
+  const headingRef = useRef(null);
   const [now, setNow] = useState(Date.now);
   const seconds = Math.max(0, Math.ceil((limit.until - now) / 1000));
   const waiting = seconds > 0;
+
+  useEffect(() => {
+    headingRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     if (!waiting) return;
@@ -41,7 +46,11 @@ export default function RateLimitedPage({ limit, onRetry }) {
   return (
     <section className="grid items-center gap-7 md:grid-cols-[1fr_0.9fr] md:gap-12 md:pt-16">
       <div>
-        <h1 className="text-[clamp(36px,5vw,52px)] leading-[1.07] font-bold tracking-[-0.04em]">
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          className="text-[clamp(36px,5vw,52px)] leading-[1.07] font-bold tracking-[-0.04em]"
+        >
           {waiting ? 'Slow down for a few minutes.' : 'You can try again now.'}
         </h1>
         {waiting ? (
