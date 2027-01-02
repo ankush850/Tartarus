@@ -817,7 +817,7 @@ def test_get_submission_status_api_states_and_progress(tmp_path: Path) -> None:
     body1 = r1.json()
     assert body1["status"] == "queued"
     assert body1["progress"] == 0
-    assert body1["filename"] == sub.filename
+    assert "filename" not in body1
     assert body1["mime"] == sub.mime
     assert body1["size"] == sub.size
     assert body1["sha256"] == sub.sha256
@@ -845,7 +845,7 @@ def test_get_submission_status_api_states_and_progress(tmp_path: Path) -> None:
     assert body2["completed_tools"] == 1
     assert body2["total_tools"] == 2
     assert len(body2["results"]) == 1
-    assert body2["filename"] == sub.filename
+    assert "filename" not in body2
 
     # Completed -> mapped to "done" and 100%
     sub.status = "completed"
@@ -854,7 +854,7 @@ def test_get_submission_status_api_states_and_progress(tmp_path: Path) -> None:
     body3 = r3.json()
     assert body3["status"] == "done"
     assert body3["progress"] == 100
-    assert body3["filename"] == sub.filename
+    assert "filename" not in body3
     assert body3["sha256"] == sub.sha256
 
     # Past expires_at -> mapped to "expired" and hides results before TTL reaper deletes doc
@@ -867,7 +867,7 @@ def test_get_submission_status_api_states_and_progress(tmp_path: Path) -> None:
     assert body4["completed_tools"] == 0
     assert body4["total_tools"] == 0
     assert body4["results"] == []
-    assert body4["filename"] is None
+    assert "filename" not in body4
     assert body4["sha256"] is None
 
 
