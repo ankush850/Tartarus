@@ -955,7 +955,14 @@ export default function ResultPage() {
                 onOpenFiles={() => handleSelectTab('files')}
               />
             ),
-            files: <ResultFilesPanel files={downloadableFiles} demoMode={demoMode} />,
+            files: (
+              <ResultFilesPanel
+                key={id}
+                files={downloadableFiles}
+                demoMode={demoMode}
+                onRateLimit={reportReadLimit}
+              />
+            ),
           }}
         />
 

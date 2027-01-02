@@ -1,4 +1,6 @@
+import { useEffect, useRef, useState } from 'react';
 import { Binary, Download, FileArchive, FileText, FolderOpen, ShieldAlert } from 'lucide-react';
+import { downloadResultArtifact } from './resultDownloads.js';
 
 /**
  * Modular Hex viewer slot. Designed so the full hex-viewer PR can drop straight in.
@@ -59,7 +61,34 @@ export function ResultHexPanel({ submission, preparedResults, onOpenTools, onOpe
 /**
  * Downloadable analyzer artifacts tab backed by GET /api/submissions/{id}/files/{path}.
  */
-export function ResultFilesPanel({ files, demoMode }) {
+export function ResultFilesPanel({ files, demoMode, onRateLimit }) {
+  const requestRef = useRef(null);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState(null);
+
+  useEffect(() => () => requestRef.current?.controller.abort(), []);
+
+  async function download(file) {
+    if (requestRef.current?.pending) return;
+    const controller = new AbortController();
+    const request = { controller, pending: true };
+    requestRef.current = request;
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      await downloadResultArtifact(file, controller.signal);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (error.rateLimit && onRateLimit(error.rateLimit, () => {
+        if (!controller.signal.aborted) return download(file);
+      })) return;
+      setDownloadError({ path: file.path, message: error.message });
+    } finally {
+      request.pending = false;
+      if (!controller.signal.aborted) setDownloading(false);
+    }
+  }
+
   if (demoMode) {
     return (
       <div className="result-surface space-y-3 rounded-[16px] bg-paper-raised p-6">
@@ -133,14 +162,21 @@ export function ResultFilesPanel({ files, demoMode }) {
                       <code className="result-mono-data text-xs text-ink-muted">{file.path}</code>
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <a
-                        href={file.href}
-                        download={file.name}
+                      <button
+                        type="button"
+                        aria-label={`Download ${file.name}`}
+                        disabled={downloading}
+                        onClick={() => download(file)}
                         className="btn btn-outline btn-sm"
                       >
                         <Download className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Download</span>
-                      </a>
+                      </button>
+                      {downloadError?.path === file.path && (
+                        <p role="alert" className="mt-1 text-xs text-crimson">
+                          {downloadError.message}
+                        </p>
+                      )}
                     </td>
                   </tr>
                 );
