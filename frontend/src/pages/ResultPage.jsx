@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, MotionConfig, motion as Motion } from 'motion/react';
 import {
   AlertTriangle,
@@ -36,6 +36,7 @@ import {
   summarizeVerdict,
   truncateHash,
 } from '../components/resultHelpers';
+import RateLimitedPage from './RateLimitedPage';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { POLL_INTERVAL_MS, useSubmission } from '../hooks/useSubmission';
 import { ROUTES } from '../lib/routes';
@@ -57,19 +58,23 @@ function resolveActiveTab(tabParam, demoMode) {
 
 export default function ResultPage() {
   const { id } = useParams();
+  const { state: uploadState } = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const demoMode = searchParams.get('demo') === '1';
   const activeTab = resolveActiveTab(searchParams.get('tab'), demoMode);
 
-  const { submission, fetchState, connectionMode, errorDetail, transientNotice, retry } =
-    useSubmission(id, { enabled: !demoMode });
+  const {
+    submission, fetchState, connectionMode, errorDetail, transientNotice, rateLimit, reportReadLimit, retry,
+  } = useSubmission(id, { enabled: !demoMode });
   const [statusFilter, setStatusFilter] = useState('all');
   const [copiedKey, setCopiedKey] = useState('');
   const [toastMessage, setToastMessage] = useState('');
   const toastTimerRef = useRef(null);
   const copyTimerRef = useRef(null);
 
-  usePageTitle(submission?.filename ? submission.filename : `Result ${id}`);
+  const localFilename = !demoMode && uploadState?.uploadResult?.submission_id === id
+    && typeof uploadState.uploadFilename === 'string' ? uploadState.uploadFilename : null;
+  usePageTitle(localFilename || `Result ${id}`);
 
   useEffect(() => {
     return () => {
@@ -145,9 +150,9 @@ export default function ResultPage() {
     (tabId) => {
       const next = new URLSearchParams(searchParams);
       next.set('tab', tabId);
-      setSearchParams(next, { replace: true });
+      setSearchParams(next, { replace: true, state: uploadState });
     },
-    [searchParams, setSearchParams],
+    [searchParams, setSearchParams, uploadState],
   );
 
   const handleSetDemoMode = useCallback(
@@ -160,9 +165,9 @@ export default function ResultPage() {
       } else {
         next.delete('demo');
       }
-      setSearchParams(next, { replace: true });
+      setSearchParams(next, { replace: true, state: uploadState });
     },
-    [searchParams, setSearchParams],
+    [searchParams, setSearchParams, uploadState],
   );
 
   const handleCopyShareLink = () => {
@@ -178,10 +183,7 @@ export default function ResultPage() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    const baseName = submission.filename
-      ? submission.filename.replace(/[^a-zA-Z0-9._-]+/g, '_')
-      : id;
-    link.download = `${baseName}-report.json`;
+    link.download = `submission-${id}-report.json`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -734,14 +736,26 @@ export default function ResultPage() {
       );
     }
 
-    return <BitPlaneViewer toolResult={bitPlanesResult} submissionId={id} />;
+    return (
+      <BitPlaneViewer
+        key={id}
+        toolResult={bitPlanesResult}
+        submissionId={id}
+        onRateLimit={reportReadLimit}
+        suspended={Boolean(rateLimit)}
+      />
+    );
   };
 
-  const titleText = submission?.filename || (demoMode ? 'Demo sample' : `Result ${id}`);
+  const titleText = localFilename || (demoMode ? 'Demo sample' : `Result ${id}`);
 
-  return (
+  if (rateLimit && !rateLimit.retryArtifact) {
+    return <RateLimitedPage limit={rateLimit} onRetry={retry} />;
+  }
+
+  const result = (
     <MotionConfig reducedMotion="user">
-      <section className="min-w-0 space-y-6">
+      <section className="min-w-0 space-y-6" hidden={Boolean(rateLimit)}>
         {/* Summary Header */}
         <header className="grid grid-cols-1 gap-4 lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:items-center lg:gap-4">
           <div
@@ -968,5 +982,12 @@ export default function ResultPage() {
         </div>
       </section>
     </MotionConfig>
+  );
+
+  return (
+    <>
+      {rateLimit?.retryArtifact && <RateLimitedPage limit={rateLimit} onRetry={retry} />}
+      {result}
+    </>
   );
 }

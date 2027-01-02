@@ -1,7 +1,9 @@
 import asyncio
 import hashlib
 import os
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -9,10 +11,15 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from PIL import Image
 from pydantic import SecretStr
-from pymongo.errors import PyMongoError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
-from app.api.deps import get_job_enqueuer, get_submission_repository
+from app.api.deps import (
+    get_job_enqueuer,
+    get_submission_repository,
+    get_tool_result_repository,
+)
 from app.config import settings
+from app.db.repository import SUBMISSIONS, SubmissionRepository
 from app.main import app
 from app.services.passwords import decrypt_password
 from app.services.storage import safe_filename
@@ -197,6 +204,40 @@ def test_identical_upload_is_deduplicated(upload_client):
     assert first.json() == second.json()
     assert len(repository.submissions) == 1
     assert len([p for p in directory.iterdir() if p.name != ".locks"]) == 1
+
+
+def test_shared_submission_does_not_expose_either_duplicate_upload_filename(
+    upload_client, monkeypatch,
+):
+    uploader, repository, _ = upload_client
+    second_uploader = TestClient(app)
+    content = image_bytes()
+    filenames = ("first-private.png", "second-private.png")
+
+    async def no_results(_submission_id):
+        return []
+
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_tool_result_repository,
+        lambda: SimpleNamespace(list_for_submission=no_results),
+    )
+
+    first = send_image(uploader, content, filenames[0])
+    second = send_image(second_uploader, content, filenames[1])
+    assert first.status_code == second.status_code == 200
+    submission_id = first.json()["submission_id"]
+    assert second.json()["submission_id"] == submission_id
+    assert len(repository.submissions) == 1
+
+    for stored_status, public_status in (("queued", "queued"), ("completed", "done")):
+        stored = next(iter(repository.submissions.values()))
+        stored.status = stored_status
+        shared = second_uploader.get(f"/api/submissions/{submission_id}")
+        assert shared.status_code == 200
+        assert shared.json()["status"] == public_status
+        assert "filename" not in shared.json()
+        assert all(name not in shared.text for name in filenames)
 
 
 def test_different_options_create_new_submission(upload_client):
@@ -582,6 +623,21 @@ def test_lock_directory_failure_removes_staged_file(
     assert not repository.submissions
 
 
+def test_capacity_lost_after_staging(upload_client):
+    from app.workers.queue import QueueFullError
+
+    client, repository, _ = upload_client
+
+    def full(submission_id):
+        raise QueueFullError
+
+    app.dependency_overrides[get_job_enqueuer] = lambda: full
+    response = send_image(client, image_bytes())
+    assert response.status_code == 503
+    assert "queue is full" in response.json()["detail"]
+    assert next(iter(repository.submissions.values())).status == "failed"
+
+
 def test_failed_enqueue_recovers_on_identical_reupload(upload_client):
     client, repository, _ = upload_client
     enqueued_ids = []
@@ -608,3 +664,66 @@ def test_failed_enqueue_recovers_on_identical_reupload(upload_client):
     assert second.json()["status"] == "queued"
     assert stored.status == "queued"
     assert enqueued_ids == [stored.id]
+
+
+@pytest.fixture(autouse=True)
+def isolate_http_tests(monkeypatch):
+    monkeypatch.setattr("app.middleware.ratelimit.RateLimitMiddleware.check", lambda *_: None)
+    monkeypatch.setattr("app.workers.queue.check_capacity", lambda: None)
+
+
+class UniqueCollection:
+    """Just enough of a MongoDB collection to enforce the unique fingerprint."""
+
+    def __init__(self):
+        self.documents = []
+
+    def _find(self, query):
+        for document in self.documents:
+            if all(
+                document[key] <= value["$lte"]
+                if isinstance(value, dict)
+                else document[key] == value
+                for key, value in query.items()
+            ):
+                return document
+        return None
+
+    async def insert_one(self, document):
+        fingerprint = {key: document[key] for key in ("sha256", "options_hash")}
+        if self._find(fingerprint):
+            raise DuplicateKeyError("duplicate fingerprint")
+        self.documents.append(dict(document))
+
+    async def find_one(self, query, projection=None):
+        return self._find(query)
+
+    async def delete_one(self, query):
+        document = self._find(query)
+        if document:
+            self.documents.remove(document)
+        return SimpleNamespace(deleted_count=1 if document else 0)
+
+
+def test_reupload_after_expiry_creates_a_fresh_submission(upload_client, monkeypatch):
+    client, _, _ = upload_client
+    collection = UniqueCollection()
+    repository = SubmissionRepository({SUBMISSIONS: collection})
+    queued = []
+    app.dependency_overrides[get_submission_repository] = lambda: repository
+    app.dependency_overrides[get_job_enqueuer] = lambda: queued.append
+    monkeypatch.setattr(settings, "submission_ttl_seconds", 60)
+
+    first = send_image(client, image_bytes()).json()["submission_id"]
+    collection.documents[0].update(
+        status="completed", expires_at=datetime.now(UTC) - timedelta(seconds=1)
+    )
+    queued.clear()
+
+    response = send_image(client, image_bytes()).json()
+
+    assert response["submission_id"] != first
+    assert response["status"] == "queued"
+    assert queued == [response["submission_id"]]
+    (record,) = collection.documents
+    assert record["expires_at"] - record["created_at"] == timedelta(seconds=60)
